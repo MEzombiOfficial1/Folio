@@ -9,7 +9,7 @@ pub struct Colors {
 
     pub edge: Color32,
     pub bar: Color32,
-    hover: Color32,
+    pub hover: Color32,
 }
 impl Colors {
     pub fn animated(ctx: &Context, p: &Prefs) -> Self {
@@ -223,11 +223,13 @@ impl App {
             .text_styles
             .insert(TextStyle::Button, FontId::proportional(14.));
         ui.spacing_mut().button_padding = vec2(8., 5.);
+        ctx.set_style(ui.style().clone());
         let mut area = ui.available_rect_before_wrap();
         let title = Rect::from_min_size(area.min, vec2(area.width(), 46.));
         let left = Rect::from_min_size(title.min + vec2(8., 0.), vec2(182., 46.));
         row(ui, left, |ui| {
             ui.menu_button("File", |ui| {
+                motion::entrance(ui);
                 for (name, hint, k, shift) in [
                     ("New tab", "Ctrl+N", Key::N, false),
                     ("Open…", "Ctrl+O", Key::O, false),
@@ -235,20 +237,76 @@ impl App {
                     ("Save as…", "Ctrl+Shift+S", Key::S, true),
                     ("Close tab", "Ctrl+W", Key::W, false),
                 ] {
-                    if ui.add(Button::new(name).shortcut_text(hint)).clicked() {
+                    if ui
+                        .add(Button::new(name).shortcut_text(hint))
+                        .animated(ui)
+                        .clicked()
+                    {
                         ui.close();
                         self.action(&ctx, k, shift)
                     }
                 }
+                if ui
+                    .add_enabled(
+                        self.docs[self.at].path.is_some(),
+                        Button::new("Copy file path"),
+                    )
+                    .animated(ui)
+                    .clicked()
+                {
+                    if let Some(path) = &self.docs[self.at].path {
+                        ctx.copy_text(path.display().to_string())
+                    }
+                    ui.close();
+                }
+                if ui.button("Save a UTF-8 copy…").animated(ui).clicked() {
+                    ui.close();
+                    self.docs[self.at].save_utf8()
+                }
+                ui.menu_button("Reopen with encoding", |ui| {
+                    motion::entrance(ui);
+                    let d = &self.docs[self.at];
+                    ui.weak(format!("Current    {}", d.encoding));
+                    if d.dirty || d.path.is_none() {
+                        ui.label("Save this file first");
+                        return;
+                    }
+                    let path = d.path.clone().unwrap();
+                    ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                        for &name in std::iter::once(&"Auto").chain(codec::LEGACY.iter()) {
+                            if ui.button(name).animated(ui).clicked() {
+                                ui.close();
+                                match Doc::load_as(
+                                    self.next,
+                                    path.clone(),
+                                    (name != "Auto").then_some(name),
+                                ) {
+                                    Ok(doc) => {
+                                        self.next += 1;
+                                        self.docs[self.at] = doc;
+                                        self.select(self.at)
+                                    }
+                                    Err(e) => file::error(e),
+                                }
+                            }
+                        }
+                    });
+                })
+                .response
+                .animated(ui);
                 ui.add_space(5.);
-                if ui.button("Exit").clicked() {
+                if ui.button("Exit").animated(ui).clicked() {
                     ui.close();
                     self.quit(&ctx)
                 }
-            });
+            })
+            .response
+            .animated(ui);
             ui.menu_button("Edit", |ui| {
+                motion::entrance(ui);
                 if ui
                     .add(Button::new("Find and replace").shortcut_text("Ctrl+F"))
+                    .animated(ui)
                     .clicked()
                 {
                     ui.close();
@@ -256,12 +314,21 @@ impl App {
                 }
                 if ui
                     .add(Button::new("Find next").shortcut_text("F3"))
+                    .animated(ui)
                     .clicked()
                 {
                     ui.close();
                     self.search(false)
                 }
                 ui.add_space(5.);
+                if ui
+                    .add(Button::new("Go to line").shortcut_text("Ctrl+G"))
+                    .animated(ui)
+                    .clicked()
+                {
+                    ui.close();
+                    self.action(&ctx, Key::G, false)
+                }
                 for (label, key) in [
                     ("Undo", Key::Z),
                     ("Redo", Key::Y),
@@ -272,6 +339,7 @@ impl App {
                 ] {
                     if ui
                         .add(Button::new(label).shortcut_text(format!("Ctrl+{key:?}")))
+                        .animated(ui)
                         .clicked()
                     {
                         ui.close();
@@ -292,42 +360,66 @@ impl App {
                         }
                     }
                 }
-            });
+            })
+            .response
+            .animated(ui);
             ui.menu_button("View", |ui| {
+                motion::entrance(ui);
                 let d = &mut self.docs[self.at];
                 ui.menu_button("Language", |ui| {
-                    ScrollArea::vertical().max_height(280.).show(ui, |ui| {
-                        if ui
-                            .selectable_label(d.language.is_none(), "Automatic")
-                            .clicked()
-                        {
-                            d.language = None;
-                            d.changed(0.);
-                            ui.close()
-                        }
-                        for &(lang, _) in syntax::MODES {
+                    motion::entrance(ui);
+                    ui.add(
+                        TextEdit::singleline(&mut self.language_query)
+                            .hint_text("Search languages")
+                            .desired_width(190.),
+                    );
+                    let q = self.language_query.to_lowercase();
+                    ScrollArea::vertical()
+                        .id_salt(&q)
+                        .max_height(250.)
+                        .show(ui, |ui| {
                             if ui
-                                .selectable_label(d.language == Some(lang), lang)
+                                .selectable_label(d.language.is_none(), "Automatic")
+                                .animated(ui)
                                 .clicked()
                             {
-                                d.language = Some(lang);
+                                d.language = None;
                                 d.changed(0.);
                                 ui.close()
                             }
-                        }
-                    });
-                });
-                ui.checkbox(&mut self.p.wrap, "Word wrap");
-                ui.checkbox(&mut self.p.numbers, "Line numbers");
-                ui.checkbox(&mut self.p.light, "Light theme");
+                            for &lang in syntax::MODES
+                                .iter()
+                                .filter(|l| q.is_empty() || l.to_lowercase().contains(&q))
+                            {
+                                if ui
+                                    .selectable_label(d.language == Some(lang), lang)
+                                    .animated(ui)
+                                    .clicked()
+                                {
+                                    d.language = Some(lang);
+                                    d.changed(0.);
+                                    ui.close()
+                                }
+                            }
+                        });
+                })
+                .response
+                .animated(ui);
+                ui.checkbox(&mut self.p.wrap, "Word wrap").animated(ui);
+                ui.checkbox(&mut self.p.numbers, "Line numbers")
+                    .animated(ui);
+                ui.checkbox(&mut self.p.light, "Light theme").animated(ui);
                 if ui
                     .add(Button::new("Settings").shortcut_text("Ctrl+,"))
+                    .animated(ui)
                     .clicked()
                 {
                     ui.close();
                     self.settings = !self.settings
                 }
-            });
+            })
+            .response
+            .animated(ui);
         });
         let controls = Rect::from_min_max(pos2(title.right() - 226., title.top()), title.max);
         row(ui, controls, |ui| {
@@ -452,6 +544,18 @@ impl App {
                                 let d = &self.docs[i];
                                 let x = rect.right_center() - vec2(15., 0.);
                                 let over = res.hover_pos().is_some_and(|p| p.x > x.x - 12.);
+                                let glow = ctx.animate_bool_with_time(
+                                    res.id.with("close"),
+                                    over,
+                                    ui.style().animation_time,
+                                );
+                                if glow > 0. {
+                                    p.circle_filled(
+                                        x,
+                                        7. + glow * 3.,
+                                        c.fg.gamma_multiply(0.13 * glow),
+                                    );
+                                }
                                 if d.dirty && !over {
                                     p.circle_filled(x, 3.5, c.accent);
                                 } else {
@@ -492,6 +596,24 @@ impl App {
         let status = Rect::from_min_max(pos2(area.left(), area.bottom() - 30.), area.max);
 
         row(ui, status.shrink2(vec2(10., 0.)), |ui| {
+            let t = motion::phase(&ctx, "restart", self.updater.ready(), &self.p);
+            if t > 0. {
+                ui.scope(|ui| {
+                    ui.set_opacity(t);
+                    ui.add_space(12. * (1. - t));
+                    if ui
+                        .add(
+                            Button::new(RichText::new("Restart To Update").color(c.bg))
+                                .fill(c.fg)
+                                .corner_radius(10),
+                        )
+                        .animated(ui)
+                        .clicked()
+                    {
+                        self.restart(&ctx, true)
+                    }
+                });
+            }
             let d = &mut self.docs[self.at];
             if let Some((line, msg)) = &d.issue {
                 let limit = ((ui.available_width() - 265.) / 10.).max(10.) as usize;
@@ -511,6 +633,7 @@ impl App {
                         .min_size(vec2(60., 22.)),
                     )
                     .on_hover_text(label)
+                    .animated(ui)
                     .clicked()
                 {
                     let offset = d
@@ -524,9 +647,19 @@ impl App {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.p.stats && (d.id, d.revision) != (self.statistics.0, self.statistics.1) {
+                    self.statistics = (
+                        d.id,
+                        d.revision,
+                        d.text.split_whitespace().count(),
+                        d.text.chars().count(),
+                    )
+                }
                 for s in [
                     format!("Ln {}, Col {}", d.line, d.col),
-                    if d.selection > 0 {
+                    if self.p.stats && d.selection == 0 && ui.available_width() > 230. {
+                        format!("{} words   {} chars", self.statistics.2, self.statistics.3)
+                    } else if d.selection > 0 {
                         format!("{} selected", d.selection)
                     } else {
                         String::new()
@@ -561,7 +694,7 @@ impl App {
                     self.miss = false
                 }
                 let enter = res.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if ui.button("Next").clicked() || enter {
+                if ui.button("Next").animated(ui).clicked() || enter {
                     self.search(false)
                 }
                 ui.add(
@@ -569,10 +702,10 @@ impl App {
                         .desired_width(w)
                         .hint_text("Replace with"),
                 );
-                if ui.button("Replace all").clicked() {
+                if ui.button("Replace all").animated(ui).clicked() {
                     self.search(true)
                 }
-                if ui.button("×").clicked() {
+                if ui.button("×").animated(ui).clicked() {
                     self.find = false;
                     self.editor.focus = true
                 }
@@ -580,86 +713,6 @@ impl App {
                     ui.colored_label(c.red, "No match");
                 }
             });
-        }
-        let settings = motion::phase(&ctx, "settings", self.settings, &self.p);
-        if settings > 0. {
-            let clip = area;
-            let panel = Rect::from_min_size(
-                pos2(area.right() - 260. * settings, area.top()),
-                vec2(260., area.height()),
-            );
-            area.max.x -= 261. * settings;
-            ui.painter().with_clip_rect(clip).rect_filled(
-                panel,
-                10,
-                c.bar.gamma_multiply(settings),
-            );
-            ui.scope_builder(
-                UiBuilder::new()
-                    .max_rect(panel.shrink(16.))
-                    .layout(Layout::top_down(Align::Min)),
-                |ui| {
-                    ui.set_opacity(settings);
-                    ui.set_clip_rect(panel.intersect(clip));
-                    ScrollArea::vertical().show(ui, |ui| {
-                        ui.spacing_mut().item_spacing = vec2(4., 9.);
-                        ui.spacing_mut().button_padding = vec2(6., 5.);
-                        ui.horizontal(|ui| {
-                            ui.heading("Settings");
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("×").clicked() {
-                                    self.settings = false
-                                }
-                            });
-                        });
-                        ui.add_space(5.);
-                        ui.checkbox(&mut self.p.light, "Light theme");
-                        ui.checkbox(&mut self.p.wrap, "Word wrap");
-                        ui.checkbox(&mut self.p.numbers, "Line numbers");
-                        self.picker.controls(ui, &self.p);
-                        ui.label("Text size");
-                        ui.add(
-                            Slider::new(&mut self.p.size, 11.0..=36.)
-                                .integer()
-                                .suffix(" pt"),
-                        );
-                        ui.add_space(5.);
-                        ui.checkbox(&mut self.p.reduce, "Reduce motion");
-                        ui.label("Interface speed");
-                        ui.add_enabled(
-                            !self.p.reduce,
-                            Slider::new(&mut self.p.tempo, 0.5..=2.)
-                                .step_by(0.1)
-                                .suffix("×"),
-                        );
-                        ui.label(RichText::new("Caret animation").size(16.).color(c.accent));
-                        ui.horizontal_wrapped(|ui| {
-                            for (i, label) in editor::MOTIONS.iter().enumerate() {
-                                ui.selectable_value(&mut self.p.motion, i, *label);
-                            }
-                        });
-                        ui.label("Shape");
-                        ui.horizontal(|ui| {
-                            for (i, label) in ["Bar", "Line", "Block"].iter().enumerate() {
-                                ui.selectable_value(&mut self.p.shape, i, *label);
-                            }
-                        });
-                        ui.label("Stroke width");
-                        ui.add(Slider::new(&mut self.p.width, 1.0..=6.).step_by(0.5));
-                        ui.label("Movement duration");
-                        ui.add_enabled(
-                            self.p.motion < 3,
-                            Slider::new(&mut self.p.speed, 30.0..=350.)
-                                .integer()
-                                .suffix(" ms"),
-                        );
-                        ui.add_space(5.);
-                        if ui.button("Restore defaults").clicked() {
-                            self.p = Prefs::default()
-                        }
-                    });
-                },
-            );
         }
         ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
             self.editor.show(ui, &mut self.docs[self.at], &self.p, c)

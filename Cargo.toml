@@ -1,11 +1,15 @@
 [package]
 name = "folio"
-version = "1.1.0"
+version = "1.2.0"
 license = "MIT"
 default-run = "folio"
 edition = "2024"
 
 [dependencies]
+sha2 = "0.10"
+encoding_rs = "0.8"
+chardetng = "0.1"
+semver="1"
 reqwest = {version="0.12",default-features=false,features=["blocking","native-tls"]}
 ab_glyph="0.2"
 ttf-parser="0.25"

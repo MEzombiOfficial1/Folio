@@ -5,10 +5,10 @@ OutFile "Setup.exe"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\Folio"
 SetCompressor /SOLID lzma
-VIProductVersion "1.1.0.0"
+VIProductVersion "1.2.0.0"
 VIAddVersionKey "ProductName" "Folio"
 VIAddVersionKey "FileDescription" "Folio Setup"
-VIAddVersionKey "FileVersion" "1.1.0"
+VIAddVersionKey "FileVersion" "1.2.0"
 VIAddVersionKey "LegalCopyright" "Folio contributors"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Folio.exe"
@@ -26,10 +26,11 @@ Section
   File "LICENSE"
   File "assets\OFL.txt"
   File "THIRD_PARTY.txt"
+  File "assets\linguist-LICENSE.txt"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Folio.lnk" "$INSTDIR\Folio.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Folio" "DisplayName" "Folio"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Folio" "DisplayVersion" "1.1.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Folio" "DisplayVersion" "1.2.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Folio" "DisplayIcon" "$INSTDIR\Folio.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Folio" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "Software\Classes\Folio.Text" "" "Text document"
@@ -60,6 +61,7 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\OFL.txt"
   Delete "$INSTDIR\THIRD_PARTY.txt"
+  Delete "$INSTDIR\linguist-LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

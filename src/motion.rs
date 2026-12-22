@@ -68,3 +68,90 @@ fn closing_tab_reserves_space() {
     assert!(!tabs.update(&docs, 0, 1.));
     assert_eq!(tabs.slots.len(), 1);
 }
+
+pub trait Animated {
+    fn animated(self, ui: &Ui) -> Self;
+}
+impl Animated for Response {
+    fn animated(self, ui: &Ui) -> Self {
+        let time = ui.style().animation_time;
+        if time > 0. {
+            let t = smooth(ui.ctx().animate_bool_with_time(
+                self.id.with("glow"),
+                self.hovered(),
+                time,
+            ));
+            let down = ui.ctx().animate_bool_with_time(
+                self.id.with("tap"),
+                self.is_pointer_button_down_on(),
+                time * 0.6,
+            );
+            if t > 0. || down > 0. {
+                let inset = (1. - t) * self.rect.width() * 0.25 + down * 2.;
+                let rect = self.rect.shrink2(vec2(inset, down));
+                let color = ui
+                    .visuals()
+                    .text_color()
+                    .gamma_multiply(t * 0.07 + down * 0.1);
+                ui.painter().rect_filled(rect, 7, color);
+            }
+        }
+        self
+    }
+}
+pub fn entrance(ui: &mut Ui) {
+    if ui.style().animation_time <= 0. {
+        return;
+    }
+    let id = ui.id().with("entrance");
+    let now = ui.input(|i| i.time);
+    let frame = ui.ctx().cumulative_frame_nr();
+    let start = ui.data_mut(|d| {
+        let (last, began) = d.get_temp::<(u64, f64)>(id).unwrap_or((frame, now));
+        let began = if frame > last + 1 { now } else { began };
+        d.insert_temp(id, (frame, began));
+        began
+    });
+    let t = smooth(((now - start) as f32 / 0.14).min(1.));
+    if t < 1. {
+        ui.ctx().request_repaint();
+        ui.multiply_opacity(0.35 + 0.65 * t);
+        ui.add_space(5. * (1. - t));
+    }
+}
+pub fn toggle(ui: &mut Ui, label: &str, value: &mut bool) -> Response {
+    let (r, mut res) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::click());
+    if res.clicked() {
+        *value = !*value;
+        res.mark_changed()
+    }
+    let t = if ui.style().animation_time == 0. {
+        if *value { 1. } else { 0. }
+    } else {
+        smooth(
+            ui.ctx()
+                .animate_bool_with_time(res.id, *value, ui.style().animation_time),
+        )
+    };
+    let p = ui.painter();
+    let fg = ui.visuals().text_color();
+    p.text(
+        r.left_center() + vec2(6., 0.),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.),
+        fg,
+    );
+    let mid = r.right_center() - vec2(25., 0.);
+    p.rect_filled(
+        Rect::from_center_size(mid, vec2(38., 21.)),
+        11,
+        mix(ui.visuals().extreme_bg_color, fg, t),
+    );
+    p.circle_filled(
+        mid + vec2(17. * t - 8.5, 0.),
+        7.,
+        mix(fg, ui.visuals().panel_fill, t),
+    );
+    res.animated(ui)
+}

@@ -1,13 +1,17 @@
 #![windows_subsystem = "windows"]
 mod chrome;
+mod codec;
 mod editor;
 mod file;
 mod fonts;
 mod motion;
+mod settings;
 mod syntax;
+mod update;
 use chrome::Colors;
 use eframe::egui::{self, Frame, *};
 use file::Doc;
+use motion::Animated;
 use std::{path::PathBuf, time::Duration};
 
 fn main() -> eframe::Result {
@@ -36,6 +40,8 @@ fn main() -> eframe::Result {
 #[derive(serde::Serialize, serde::Deserialize, PartialEq, Clone)]
 #[serde(default)]
 struct Prefs {
+    updates: bool,
+    stats: bool,
     fonts: [String; 2],
     reduce: bool,
     tempo: f32,
@@ -51,6 +57,8 @@ struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            updates: true,
+            stats: false,
             fonts: Default::default(),
             reduce: false,
             tempo: 1.,
@@ -70,6 +78,12 @@ fn config() -> PathBuf {
 }
 type Report = (u64, u64, Option<(usize, String)>);
 struct App {
+    page: usize,
+    updater: update::Updater,
+    language_query: String,
+    goto: bool,
+    line_query: String,
+    statistics: (u64, u64, usize, usize),
     picker: fonts::Picker,
     tabs: motion::Tabs,
     docs: Vec<Doc>,
@@ -105,6 +119,12 @@ impl App {
             .unwrap_or_default();
         picker.apply(ctx, &p);
         let mut app = Self {
+            page: 0,
+            updater: Default::default(),
+            language_query: String::new(),
+            goto: false,
+            line_query: String::new(),
+            statistics: Default::default(),
             picker,
             tabs: Default::default(),
             docs: vec![],
@@ -124,7 +144,12 @@ impl App {
         };
         #[cfg(not(test))]
         for path in std::env::args_os().skip(1) {
-            app.open(path.into())
+            if path == "--settings" || path == "--fonts" {
+                app.settings = true;
+                app.page = usize::from(path == "--fonts");
+            } else {
+                app.open(path.into())
+            }
         }
         if app.docs.is_empty() {
             app.blank()
@@ -175,6 +200,10 @@ impl App {
         }
     }
     fn quit(&mut self, ctx: &Context) {
+        if self.updater.ready() {
+            self.restart(ctx, false);
+            return;
+        }
         if self.docs.iter_mut().all(Doc::confirm) {
             self.closing = true;
             ctx.send_viewport_cmd(ViewportCommand::Close)
@@ -200,6 +229,11 @@ impl App {
             Key::F | Key::H => {
                 self.find = true;
                 self.find_focus = true;
+                self.editor.focus = false
+            }
+            Key::G => {
+                self.goto = true;
+                self.line_query.clear();
                 self.editor.focus = false
             }
             Key::Comma => self.settings = !self.settings,
@@ -273,7 +307,7 @@ impl App {
         }
         d.check = None;
         let lang = d.lang();
-        if d.text.len() > 500_000 || matches!(lang, "Plain Text" | "Markdown") {
+        if d.text.len() > 500_000 || !syntax::checked(lang) {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -317,6 +351,7 @@ impl eframe::App for App {
             Key::F,
             Key::H,
             Key::Comma,
+            Key::G,
             Key::Tab,
             Key::Equals,
             Key::Minus,
@@ -337,7 +372,7 @@ impl eframe::App for App {
                 self.action(ctx, key, shift)
             }
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if !self.settings && !self.goto && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.find = false;
             self.settings = false;
             self.editor.focus = true
@@ -352,6 +387,7 @@ impl eframe::App for App {
             self.title = title
         }
 
+        self.updater.poll(ctx, self.p.updates);
         let c = Colors::animated(ctx, &self.p);
         let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let rad = if max { 0 } else { 13 };
@@ -360,7 +396,8 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 self.chrome(ui, c, max);
             });
-        self.picker.window(ctx, &mut self.p);
+        self.preferences(ctx, c);
+        self.picker.poll(&mut self.p);
         if old.fonts != self.p.fonts {
             self.picker.apply(ctx, &self.p);
             self.editor.invalidate();

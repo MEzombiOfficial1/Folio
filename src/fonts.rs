@@ -57,7 +57,7 @@ fn validate(data: &[u8]) -> Result<(), String> {
 }
 pub struct Picker {
     faces: Vec<Face>,
-    target: Option<usize>,
+    target: usize,
     query: String,
     source: usize,
     focus: bool,
@@ -115,7 +115,7 @@ impl Picker {
         faces.sort_by_cached_key(|f| f.search.clone());
         Self {
             faces,
-            target: None,
+            target: 0,
             source: 0,
             query: String::new(),
             focus: false,
@@ -178,27 +178,7 @@ impl Picker {
         }
         ctx.set_fonts(fonts);
     }
-    pub fn controls(&mut self, ui: &mut Ui, p: &Prefs) {
-        for (i, label) in ["Editor", "Interface"].into_iter().enumerate() {
-            let name = self
-                .faces
-                .iter()
-                .find(|f| f.key == p.fonts[i])
-                .map_or(["Consolas", "Fredoka One"][i], |f| &f.name);
-            if ui
-                .add_sized(
-                    [ui.available_width(), 28.],
-                    Button::new(format!("{label}    {name}")).truncate(),
-                )
-                .clicked()
-            {
-                self.target = Some(i);
-                self.query.clear();
-                self.focus = true
-            }
-        }
-    }
-    pub fn window(&mut self, ctx: &Context, p: &mut Prefs) {
+    pub fn poll(&mut self, p: &mut Prefs) {
         if let Some(rx) = &self.pending
             && let Ok(result) = rx.try_recv()
         {
@@ -208,90 +188,118 @@ impl Picker {
                 Err(e) => file::error(e),
             }
         }
-        if self.pending.is_some() {
-            Area::new(Id::new("download"))
-                .anchor(Align2::CENTER_BOTTOM, vec2(0., -50.))
-                .show(ctx, |ui| {
-                    Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Downloading font…");
-                        });
-                    });
-                });
-        }
-        let Some(i) = self.target else { return };
-        let mut open = true;
+    }
+
+    pub fn controls(&mut self, ui: &mut Ui, p: &mut Prefs) {
+        let ctx = ui.ctx().clone();
         let mut chosen = None;
-        Window::new(["Editor font", "Interface font"][i])
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(390.)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                let r = ui.add(
-                    TextEdit::singleline(&mut self.query)
-                        .desired_width(380.)
-                        .hint_text("Search fonts"),
-                );
-                if self.focus {
-                    r.request_focus();
-                    self.focus = false
+        ui.horizontal(|ui| {
+            for (idx, title) in ["Editor", "Interface"].into_iter().enumerate() {
+                if ui
+                    .selectable_label(idx == self.target, title)
+                    .animated(ui)
+                    .clicked()
+                {
+                    self.target = idx;
+                    self.focus = true;
+                    self.query.clear()
                 }
-                ui.horizontal(|ui| {
-                    for (idx, title) in ["All", "Installed", "Google Fonts"].iter().enumerate() {
-                        ui.selectable_value(&mut self.source, idx, *title);
-                    }
-                    if ui.button("Default").clicked() {
-                        chosen = Some(None)
-                    }
-                });
-                let q = self.query.to_lowercase().replace([' ', '-'], "");
-                let list: Vec<_> = self
-                    .faces
-                    .iter()
-                    .filter(|f| {
-                        (self.source == 0 || self.source == 1 + usize::from(f.online))
-                            && f.search.contains(&q)
-                    })
-                    .collect();
-                ui.weak(format!(
-                    "{} fonts    Online fonts download on selection",
-                    list.len()
-                ));
-                ScrollArea::vertical()
-                    .id_salt((&q, self.source))
-                    .max_height((ctx.content_rect().height() - 190.).clamp(120., 340.))
-                    .show_rows(ui, 25., list.len(), |ui, range| {
-                        for n in range {
-                            let face = list[n];
-                            let suffix = if face.online && !face.path.exists() {
-                                "   ·   Download"
-                            } else {
-                                ""
-                            };
-                            if ui
-                                .add_sized(
-                                    [380., 25.],
-                                    Button::selectable(
-                                        p.fonts[i] == face.key,
-                                        format!("{}{suffix}", face.name),
-                                    )
-                                    .truncate(),
-                                )
-                                .clicked()
-                            {
-                                chosen = Some(Some(face))
-                            }
-                        }
-                    });
+            }
+        });
+        let i = self.target;
+        let name = self
+            .faces
+            .iter()
+            .find(|f| f.key == p.fonts[i])
+            .map_or(["Consolas", "Fredoka One"][i], |f| &f.name);
+        ui.horizontal(|ui| {
+            ui.add(Label::new(RichText::new(name).size(16.)).truncate());
+        });
+        Frame::new()
+            .fill(ui.visuals().extreme_bg_color)
+            .corner_radius(10)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(
+                    Label::new(
+                        RichText::new("Aa  The quick brown fox   012345").font(if i == 0 {
+                            FontId::monospace(p.size.min(22.))
+                        } else {
+                            FontId::proportional(19.)
+                        }),
+                    )
+                    .truncate(),
+                );
             });
-        if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.target = None
+        if self.pending.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Downloading font…");
+            });
+            ui.disable();
         }
+        let r = ui.add(
+            TextEdit::singleline(&mut self.query)
+                .desired_width(ui.available_width())
+                .hint_text("Search fonts"),
+        );
+        if self.focus {
+            r.request_focus();
+            self.focus = false
+        }
+        ui.horizontal(|ui| {
+            for (idx, title) in ["All", "Installed", "Google Fonts"].iter().enumerate() {
+                ui.selectable_value(&mut self.source, idx, *title)
+                    .animated(ui);
+            }
+            if ui.button("Default").animated(ui).clicked() {
+                chosen = Some(None)
+            }
+        });
+        let q = self.query.to_lowercase().replace([' ', '-'], "");
+        let list: Vec<_> = self
+            .faces
+            .iter()
+            .filter(|f| {
+                (self.source == 0 || self.source == 1 + usize::from(f.online))
+                    && f.search.contains(&q)
+            })
+            .collect();
+        ui.weak(format!(
+            "{} fonts    Online fonts download on selection",
+            list.len()
+        ));
+        ScrollArea::vertical()
+            .id_salt((&q, self.source, i))
+            .max_height(ui.available_height().max(110.))
+            .show_rows(ui, 30., list.len(), |ui, range| {
+                for n in range {
+                    let face = list[n];
+                    let suffix = if face.online && !face.path.exists() {
+                        "   ·   Download"
+                    } else if face.online {
+                        "   ·   Cached"
+                    } else {
+                        ""
+                    };
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 30.],
+                            Button::selectable(
+                                p.fonts[i] == face.key,
+                                format!("{}{suffix}", face.name),
+                            )
+                            .truncate(),
+                        )
+                        .animated(ui)
+                        .clicked()
+                    {
+                        chosen = Some(Some(face))
+                    }
+                }
+            });
         if let Some(choice) = chosen {
-            self.target = None;
             let Some(face) = choice else {
                 p.fonts[i].clear();
                 return;
@@ -334,4 +342,66 @@ fn download() {
         &dir.path().join("test.ttf"),
     )
     .unwrap()
+}
+
+#[test]
+fn click_font_and_reload() {
+    let ctx = Context::default();
+    let mut picker = Picker::new();
+    let mut p = Prefs::default();
+    picker.query = "Fredoka One".into();
+    picker.source = 1;
+    picker.apply(&ctx, &p);
+    let run = |picker: &mut Picker, p: &mut Prefs, events: Vec<Event>| {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(460., 530.))),
+            events,
+            ..Default::default()
+        };
+        let mut at = None;
+        let out = ctx.run(raw, |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                picker.controls(ui, p);
+            });
+        });
+        for shape in out.shapes {
+            if let Shape::Text(t) = shape.shape
+                && t.galley.text() == "Fredoka One"
+            {
+                at = Some(t.pos + t.galley.size() * 0.5)
+            }
+        }
+        at
+    };
+    let pos = run(&mut picker, &mut p, vec![]).unwrap();
+    let width = |ctx: &Context| ctx.fonts_mut(|f| f.glyph_width(&FontId::monospace(18.), 'i'));
+    let before = width(&ctx);
+    for pressed in [true, false] {
+        run(
+            &mut picker,
+            &mut p,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+    }
+    assert_eq!(p.fonts[0], "Fredoka One");
+    picker.apply(&ctx, &p);
+    run(&mut picker, &mut p, vec![]);
+    assert_ne!(width(&ctx), before);
+    let mut restored: Prefs = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    let other = Context::default();
+    picker.apply(&other, &restored);
+    let _ = other.run(RawInput::default(), |_| {});
+    assert_eq!(width(&other), width(&ctx));
+    restored.fonts[0].clear();
+    picker.apply(&other, &restored);
+    let _ = other.run(RawInput::default(), |_| {});
+    assert_eq!(width(&other), before);
 }

@@ -1,39 +1,105 @@
 use eframe::egui::{Color32, FontId, TextFormat, text::LayoutJob};
 use regex::Regex;
 use std::{path::Path, sync::LazyLock};
-pub const MODES: &[(&str, &str)] = &[
-    ("Plain Text", "txt log"),
-    ("HTML", "html htm"),
-    ("Lua", "lua"),
-    ("JSON", "json"),
-    ("JavaScript", "js mjs cjs jsx"),
-    ("TypeScript", "ts tsx"),
-    ("CSS", "css scss"),
-    ("Python", "py pyw"),
-    ("Rust", "rs"),
-    ("C", "c h"),
-    ("C++", "cpp hpp cc cxx"),
-    ("C#", "cs"),
-    ("Java", "java"),
-    ("Go", "go"),
-    ("XML", "xml svg xaml"),
-    ("Markdown", "md markdown"),
-    ("TOML", "toml"),
-    ("YAML", "yaml yml"),
-    ("PowerShell", "ps1"),
-    ("Shell", "sh bash"),
-    ("SQL", "sql"),
-];
+static TYPES: LazyLock<std::collections::HashMap<&'static str, &'static str>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../assets/languages.json")).unwrap());
+pub static MODES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    let mut modes = TYPES.values().copied().collect::<Vec<_>>();
+    modes.sort_unstable();
+    modes.dedup();
+    modes
+});
 pub fn detect(path: Option<&Path>) -> &'static str {
-    let ext = path
-        .and_then(Path::extension)
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
-    MODES
-        .iter()
-        .find(|(_, xs)| xs.split_whitespace().any(|x| x.eq_ignore_ascii_case(ext)))
-        .unwrap_or(&MODES[0])
-        .0
+    let Some(file) = path.and_then(Path::file_name).and_then(|n| n.to_str()) else {
+        return "Plain Text";
+    };
+    let file = file.to_lowercase();
+    if let Some(mode) = TYPES.get(format!("={file}").as_str()) {
+        return mode;
+    }
+    for (i, _) in file.match_indices('.') {
+        if let Some(mode) = TYPES.get(&file[i..]) {
+            return mode;
+        }
+    }
+    "Plain Text"
+}
+pub fn identify(path: Option<&Path>, s: &str) -> &'static str {
+    let mode = detect(path);
+    if mode != "Plain Text" {
+        return mode;
+    }
+    if let Some(line) = s.strip_prefix("#!") {
+        for word in line.lines().next().unwrap_or("").split_whitespace().take(3) {
+            let name = word
+                .rsplit('/')
+                .next()
+                .unwrap_or("")
+                .trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+            if name == "env" {
+                continue;
+            }
+            if let Some(lang) = TYPES.get(format!("!{name}").as_str()) {
+                return lang;
+            }
+        }
+    }
+    if s.starts_with("<?xml") {
+        return "XML";
+    }
+    if s.get(..14)
+        .is_some_and(|x| x.eq_ignore_ascii_case("<!doctype html"))
+    {
+        return "HTML";
+    }
+    mode
+}
+pub fn checked(lang: &str) -> bool {
+    matches!(
+        lang,
+        "Lua"
+            | "HTML"
+            | "XML"
+            | "JSON"
+            | "JSON Lines"
+            | "C"
+            | "C++"
+            | "C#"
+            | "Rust"
+            | "Java"
+            | "Go"
+            | "JavaScript"
+            | "TypeScript"
+            | "CSS"
+            | "Python"
+            | "Kotlin"
+            | "Swift"
+            | "Dart"
+            | "Ruby"
+            | "PHP"
+            | "Scala"
+            | "Shell"
+            | "PowerShell"
+            | "SQL"
+            | "TOML"
+            | "Luau"
+            | "Julia"
+            | "R"
+            | "Zig"
+            | "SCSS"
+            | "Less"
+            | "Haskell"
+            | "Perl"
+            | "Groovy"
+            | "Elixir"
+            | "Clojure"
+            | "F#"
+            | "D"
+            | "Objective-C"
+            | "GraphQL"
+            | "Solidity"
+            | "JSON with Comments"
+    )
 }
 static TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -47,8 +113,9 @@ static LEX: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 });
 fn lex(lang: &str) -> &'static Regex {
     &LEX[match lang {
-        "Lua" | "SQL" => 1,
-        "Python" | "PowerShell" | "Shell" | "TOML" | "YAML" | "Markdown" => 2,
+        "Lua" | "Luau" | "Haskell" | "SQL" => 1,
+        "Python" | "Ruby" | "Perl" | "R" | "Julia" | "Dockerfile" | "Makefile" | "Environment"
+        | "PowerShell" | "Shell" | "TOML" | "YAML" | "Markdown" => 2,
         "HTML" | "XML" => 3,
         "CSS" => 4,
         "JSON" => 5,
@@ -163,7 +230,7 @@ pub fn layout(s: &str, lang: &str, size: f32, light: bool, fg: Color32) -> Layou
         );
     };
     let mut last = 0;
-    if lang != "Plain Text" && s.len() < 1_000_000 {
+    if !matches!(lang, "Plain Text" | "Log" | "CSV" | "TSV" | "Text") && s.len() < 1_000_000 {
         for caps in lex(lang).captures_iter(s) {
             let m = caps.get(0).unwrap();
             let word = m.as_str();
@@ -314,6 +381,11 @@ pub fn check(s: &str, lang: &str) -> Issue {
             .into_iter()
             .next()
             .map(|e| (e.range().0.line(), e.error_message().into_owned())),
+        "JSON Lines" => s.lines().enumerate().find_map(|(i, l)| {
+            serde_json::from_str::<serde_json::Value>(l)
+                .err()
+                .map(|e| (i + 1, e.to_string()))
+        }),
         "JSON" => serde_json::from_str::<serde_json::Value>(s)
             .err()
             .map(|e| (e.line(), e.to_string())),
@@ -344,6 +416,17 @@ pub fn check(s: &str, lang: &str) -> Issue {
 }
 #[test]
 fn languages() {
+    assert!(MODES.len() > 750);
+    for (name, mode) in [
+        ("Dockerfile", "Dockerfile"),
+        ("x.cs", "C#"),
+        ("x.csv", "CSV"),
+        ("foo.rb", "Ruby"),
+        ("no.unknownext", "Plain Text"),
+    ] {
+        assert_eq!(detect(Some(Path::new(name))), mode)
+    }
+    assert_eq!(identify(None, "#!/usr/bin/env python3\nprint(0)"), "Python");
     assert_eq!(check("<body><p>Hi</body>", "HTML"), None);
     assert!(check("<body><p>Hi</body>", "XML").is_some());
     assert_eq!(detect(Some(Path::new("x.HTML"))), "HTML");
