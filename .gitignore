@@ -1,0 +1,6 @@
+/target/
+/*.exe
+/*.log
+/.agent-harbor/
+/AGENTS.md
+/CLAUDE.md

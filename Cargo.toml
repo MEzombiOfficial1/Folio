@@ -1,0 +1,32 @@
+[package]
+name = "folio"
+version = "1.1.0"
+license = "MIT"
+default-run = "folio"
+edition = "2024"
+
+[dependencies]
+reqwest = {version="0.12",default-features=false,features=["blocking","native-tls"]}
+ab_glyph="0.2"
+ttf-parser="0.25"
+windows-registry="0.101"
+eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow"] }
+rfd = "0.15"
+full_moon = { version = "2.2", features = ["lua54"] }
+tempfile = "3"
+serde_json = "1"
+
+[profile.release]
+strip = true
+lto = "thin"
+panic = "abort"
+
+[dependencies.regex]
+version = "1"
+
+[build-dependencies]
+winresource = "0.1"
+
+[dependencies.serde]
+version = "1"
+features = ["derive"]
