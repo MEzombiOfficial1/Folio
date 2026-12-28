@@ -5,6 +5,7 @@ mod editor;
 mod file;
 mod fonts;
 mod motion;
+mod release;
 mod settings;
 mod syntax;
 mod update;

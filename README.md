@@ -34,7 +34,7 @@ Settings also lets you adjust transition speed, reduce motion and choose how the
 
 ## Updates
 
-Folio checks the public GitHub release page when you open the app and every six hours while it runs. Turn this off in Settings > Updates. Check now works even if automatic checks are off.
+Folio checks the public GitHub release page when you open the app and every five minutes while it runs. Turn this off in Settings > Updates. Check now works even if automatic checks are off.
 
 A newer stable build downloads in the background. Folio compares its size and SHA-256 checksum with GitHub's release metadata. Click Restart To Update to reopen your saved files in the new version, or close the app normally to apply it on exit. You can cancel at the save prompt. The executable is unsigned.
 
